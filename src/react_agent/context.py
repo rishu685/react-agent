@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field, fields
-from typing import Annotated, get_type_hints
+from typing import Annotated, Any, get_args, get_origin, get_type_hints
 
 from . import prompts
 
@@ -46,14 +46,41 @@ class Context:
             current_value = getattr(self, f.name)
             env_value = os.environ.get(f.name.upper(), None)
             if current_value == f.default and env_value is not None:
-                # Convert env_value to the correct type
+                # Get the actual type, handling Annotated types
                 target_type = type_hints.get(f.name, str)
-                try:
-                    if target_type is int:
-                        env_value = int(env_value)
-                    elif target_type is float:
-                        env_value = float(env_value)
-                    # Add more types as needed
-                except Exception:
-                    pass  # fallback to string if conversion fails
-                setattr(self, f.name, env_value)
+                if get_origin(target_type) is Annotated:
+                    # Extract the actual type from Annotated[T, ...]
+                    target_type = get_args(target_type)[0]
+                
+                # Convert env_value to the correct type
+                converted_value = self._convert_env_value(env_value, target_type)
+                setattr(self, f.name, converted_value)
+
+    def _convert_env_value(self, value: str, target_type: type) -> Any:
+        """Convert environment variable string to target type."""
+        if target_type is str:
+            return value
+        
+        try:
+            if target_type is int:
+                return int(value)
+            elif target_type is float:
+                return float(value)
+            elif target_type is bool:
+                return self._convert_to_bool(value)
+        except (ValueError, TypeError):
+            # If conversion fails, return the original string value
+            # This maintains backward compatibility
+            pass
+        
+        return value
+
+    def _convert_to_bool(self, value: str) -> bool:
+        """Convert string to boolean, handling common representations."""
+        value_lower = value.lower().strip()
+        if value_lower in ('true', '1', 'yes', 'on'):
+            return True
+        elif value_lower in ('false', '0', 'no', 'off'):
+            return False
+        else:
+            raise ValueError(f"Cannot convert '{value}' to boolean")
